@@ -1,0 +1,2 @@
+RallyURL: https://times.anube.es/rallies/classic/index/8340
+Dorsales: 1, 5, 10, 21, 25

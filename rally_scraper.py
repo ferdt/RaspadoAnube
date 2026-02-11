@@ -211,19 +211,17 @@ class RallyScraper:
         print(f"Found {len(df)} entries for stage {stage_name}")
         return df
     
-    def create_controles_sheet(self, stage_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
+    def _generate_controles_dataframe(self, stage_data: Dict[str, pd.DataFrame], target_dorsales: List[int]) -> pd.DataFrame:
         """
-        Create the 'controlestotales' sheet with control points for specified dorsales.
-        Each row is a control point from each stage, with dorsales as columns.
+        Helper method to create a control points DataFrame for a specific list of dorsales.
         
         Args:
             stage_data: Dictionary mapping stage names to their DataFrames
+            target_dorsales: List of dorsales to include
             
         Returns:
             DataFrame with control points as rows and dorsales as columns
         """
-        print(f"Creating controlestotales sheet for dorsales: {self.dorsales}")
-        
         # Collect all control data organized by (tramo, control)
         all_rows = []
         
@@ -267,7 +265,7 @@ class RallyScraper:
                 }
                 
                 # Get value for each dorsal
-                for dorsal in self.dorsales:
+                for dorsal in target_dorsales:
                     dorsal_str = str(dorsal)
                     # Find the row for this dorsal
                     matching_rows = df[df[dorsal_col].astype(str) == dorsal_str]
@@ -292,18 +290,80 @@ class RallyScraper:
                 all_rows.append(row_data)
         
         if not all_rows:
-            print("Warning: No control data found for specified dorsales")
             return pd.DataFrame()
         
         # Create DataFrame with proper column order
         df_controles = pd.DataFrame(all_rows)
         
         # Reorder columns: Tramo, Control, then dorsales in order
-        column_order = ['Tramo', 'Control'] + [f'Dorsal {d}' for d in self.dorsales]
-        df_controles = df_controles[column_order]
+        column_order = ['Tramo', 'Control'] + [f'Dorsal {d}' for d in target_dorsales]
+        # Only keep columns that exist in the DataFrame (in case some rows were missing keys)
+        existing_cols = [col for col in column_order if col in df_controles.columns]
+        # Ensure Tramo and Control are always there if we have data
+        if 'Tramo' not in existing_cols and 'Tramo' in df_controles.columns:
+            existing_cols.insert(0, 'Tramo')
+        if 'Control' not in existing_cols and 'Control' in df_controles.columns:
+            existing_cols.insert(1, 'Control')
+            
+        df_controles = df_controles[existing_cols]
         
-        print(f"Created {len(df_controles)} control rows")
         return df_controles
+
+    def create_controles_sheet(self, stage_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
+        """
+        Create the 'controlestotales' sheet with control points for specified dorsales.
+        """
+        print(f"Creating controlestotales sheet for dorsales: {self.dorsales}")
+        df = self._generate_controles_dataframe(stage_data, self.dorsales)
+        if not df.empty:
+             print(f"Created {len(df)} control rows for selected dorsales")
+        else:
+             print("Warning: No control data found for specified dorsales")
+        return df
+
+    def create_all_controles_sheet(self, stage_data: Dict[str, pd.DataFrame]) -> pd.DataFrame:
+        """
+        Create a 'controlestotales' sheet for ALL dorsales found in the stage data.
+        """
+        print("Creating controlestotales sheet for ALL dorsales found...")
+        
+        # Collect all unique dorsales from all stages
+        all_dorsales = set()
+        
+        for df in stage_data.values():
+            if df.empty:
+                continue
+                
+            # Find dorsal column
+            dorsal_col = None
+            for col in df.columns:
+                col_lower = str(col).lower()
+                if 'dorsal' in col_lower or 'num' in col_lower or str(col) == '#':
+                    dorsal_col = col
+                    break
+            
+            if not dorsal_col:
+                dorsal_col = df.columns[0]
+                
+            # Add all dorsales from this stage
+            try:
+                for d in df[dorsal_col].unique():
+                    # Try to convert to int, if fails keep as is or skip
+                    try:
+                        d_int = int(str(d).strip())
+                        all_dorsales.add(d_int)
+                    except ValueError:
+                        continue
+            except Exception:
+                continue
+                
+        sorted_dorsales = sorted(list(all_dorsales))
+        print(f"Found {len(sorted_dorsales)} total dorsales in data")
+        
+        df = self._generate_controles_dataframe(stage_data, sorted_dorsales)
+        if not df.empty:
+             print(f"Created {len(df)} control rows for all dorsales")
+        return df
     
     def generate_excel(self, output_file: str):
         """
@@ -346,13 +406,21 @@ class RallyScraper:
                 else:
                     print(f"Warning: No data for stage {stage_name}")
             
-            # Last sheet: ControlesTotales for specified dorsales
+            # Sheet: ControlesTotales for specified dorsales
             print("\n3. Creating 'ControlesTotales' sheet...")
             df_controles = self.create_controles_sheet(stage_data)
             if not df_controles.empty:
                 df_controles.to_excel(writer, sheet_name='ControlesTotales', index=False)
             else:
                 print("Warning: ControlesTotales data is empty")
+
+            # Sheet: ControlesTotalesTodos for ALL dorsales
+            print("\n4. Creating 'ControlesTotalesTodos' sheet...")
+            df_all_controles = self.create_all_controles_sheet(stage_data)
+            if not df_all_controles.empty:
+                df_all_controles.to_excel(writer, sheet_name='ControlesTotalesTodos', index=False)
+            else:
+                print("Warning: ControlesTotalesTodos data is empty")
         
         print(f"\n[SUCCESS] Excel file generated successfully: {output_file}")
 
